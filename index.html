@@ -34,11 +34,21 @@
   .metrics .m:first-child { border-left: 0; }
   .metrics .m b { display: block; font-size: 30px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .metrics .m span { display: block; margin-top: 4px; color: var(--sub); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .microbar { display: flex; gap: 3px; height: 4px; margin: 16px 14px 0; }
-  .microbar i { display: block; height: 100%; border-radius: 2px; background: #E6E6E3; }
-  .microbar i:nth-child(1) { background: #171717; }
-  .microbar i:nth-child(2) { background: #6B6B68; }
-  .microbar i:nth-child(3) { background: #BDBDB9; }
+  .microbar-wrap { position: relative; margin: 14px 14px 0; padding-top: 11px; border-top: 1px dashed #ECECE8; }
+  .microbar-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; font-size: 12px; line-height: 1.4; min-height: 18px; }
+  .microbar-meta .lbl { color: var(--sub); font-weight: 500; white-space: nowrap; }
+  .microbar-meta .val { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .microbar-meta .val.muted { color: var(--muted); font-weight: 400; }
+  .microbar { display: flex; gap: 3px; height: 16px; align-items: center; }
+  .microbar button.mseg { border: 0; background: transparent; padding: 5px 0; margin: 0; cursor: pointer; min-width: 6px; display: flex; align-items: center; transition: opacity .15s; }
+  .microbar button.mseg span { display: block; width: 100%; height: 6px; border-radius: 3px; background: var(--seg-c, #D4D4D0); transition: transform .15s, background .15s, box-shadow .15s; }
+  .microbar.has-active button.mseg { opacity: .26; }
+  .microbar.has-active button.mseg.on { opacity: 1; }
+  .microbar.has-active button.mseg.on span { background: #171717; transform: scaleY(1.35); }
+  .microbar button.mseg:hover, .microbar button.mseg:focus-visible { opacity: 1 !important; outline: none; }
+  .microbar button.mseg:hover span, .microbar button.mseg:focus-visible span { transform: scaleY(1.55); box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+  .mseg-tip { position: absolute; bottom: 26px; transform: translateX(-50%); background: #171717; color: #fff; font-size: 12px; font-weight: 500; padding: 5px 10px; border-radius: 8px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s; box-shadow: 0 6px 18px rgba(0,0,0,.16); font-variant-numeric: tabular-nums; z-index: 20; }
+  .mseg-tip.on { opacity: 1; }
 
   /* Filters */
   .pills { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -129,7 +139,8 @@
     .metrics .m { padding: 2px 12px; }
     .metrics .m b { font-size: 24px; }
     .metrics .m span { font-size: 11.5px; }
-    .microbar { margin: 12px 10px 0; }
+    .microbar-wrap { margin: 12px 10px 0; padding-top: 10px; }
+    .microbar-meta { font-size: 11.5px; }
     .grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
     .controls { flex-wrap: wrap; }
     .search { flex: 1 1 100%; }
@@ -168,7 +179,14 @@
 
   <div class="metrics">
     <div class="cols" id="metrics"></div>
-    <div class="microbar" id="microbar"></div>
+    <div class="microbar-wrap" id="microbarWrap">
+      <div class="microbar-meta">
+        <span class="lbl" id="mixLbl"></span>
+        <span class="val muted" id="mixVal"></span>
+      </div>
+      <div class="mseg-tip" id="mixTip" role="tooltip"></div>
+      <div class="microbar" id="microbar"></div>
+    </div>
   </div>
 
   <section id="gallery">
@@ -232,6 +250,8 @@ const I18N = {
     prev: "上一条", next: "下一条", close: "关闭", likes: "赞", bookmarks: "收藏",
     th: ["设计师", "收录", "总赞", "总收藏", "粉丝", "简介", "主页"],
     pos: (i, n) => "第 " + i + " / " + n + " 条",
+    mixLbl: "分类占比", mixHint: "悬停查看 · 点击筛选",
+    mixItem: (name, n, total, pct, active) => name + " · " + n + " / " + total + " (" + pct + "%)" + (active ? " · 再次点击取消" : ""),
   },
   en: {
     tabGallery: "Gallery", tabDesigners: "Designers",
@@ -243,6 +263,8 @@ const I18N = {
     prev: "Previous", next: "Next", close: "Close", likes: "likes", bookmarks: "bookmarks",
     th: ["Designer", "Works", "Likes", "Bookmarks", "Followers", "Bio", "Profile"],
     pos: (i, n) => i + " / " + n,
+    mixLbl: "Category mix", mixHint: "Hover to inspect · click to filter",
+    mixItem: (name, n, total, pct, active) => name + " · " + n + " / " + total + " (" + pct + "%)" + (active ? " · click to clear" : ""),
   },
 };
 const CAT_LABEL = {
@@ -287,13 +309,50 @@ function applyLang() {
   if ($("lb").classList.contains("on")) paintLb();
 }
 
+const SEG_COLORS = ["#171717", "#3F3F46", "#52525B", "#71717A", "#8C8C94", "#A1A1AA", "#B5B5BC", "#C7C7CE", "#D8D8DF"];
+let mixHover = null;
+
+function getCatMix() {
+  const total = POSTS.length || 1;
+  return CATS.slice(1)
+    .map((c) => ({ c, n: POSTS.filter((p) => p.c === c).length }))
+    .sort((a, b) => b.n - a.n)
+    .map((item, idx) => ({ ...item, pct: Math.round((item.n / total) * 100), color: SEG_COLORS[idx % SEG_COLORS.length] }));
+}
+
+function updateMixReadout() {
+  const t = T();
+  $("mixLbl").textContent = t.mixLbl;
+  const target = mixHover || (cat !== "全部" ? cat : null);
+  const el = $("mixVal");
+  if (!target) {
+    el.textContent = t.mixHint;
+    el.classList.add("muted");
+    return;
+  }
+  const item = getCatMix().find((x) => x.c === target);
+  if (!item) return;
+  el.textContent = t.mixItem(catLabel(item.c), item.n, POSTS.length, item.pct, !mixHover && cat === item.c);
+  el.classList.remove("muted");
+}
+
+function renderMicrobar() {
+  const mix = getCatMix();
+  const bar = $("microbar");
+  bar.classList.toggle("has-active", cat !== "全部");
+  bar.innerHTML = mix.map((item) => {
+    const label = catLabel(item.c) + " " + item.n + " (" + item.pct + "%)";
+    return '<button type="button" class="mseg' + (cat === item.c ? " on" : "") + '" data-c="' + esc(item.c) + '" data-n="' + item.n + '" data-pct="' + item.pct + '" style="flex:' + item.n + ';--seg-c:' + item.color + '" aria-label="' + esc(label) + '"><span></span></button>';
+  }).join("");
+  updateMixReadout();
+}
+
 function renderMetrics() {
   const t = T();
   const shots = POSTS.reduce((s, p) => s + p.img.length, 0);
   const items = [[POSTS.length, t.works], [new Set(POSTS.map((p) => p.h)).size, t.designers], [CATS.length - 1, t.categories], [shots, t.shots]];
   $("metrics").innerHTML = items.map(([v, l]) => '<div class="m"><b>' + fmt(v) + "</b><span>" + esc(l) + "</span></div>").join("");
-  const counts = CATS.slice(1).map((c) => POSTS.filter((p) => p.c === c).length).sort((a, b) => b - a);
-  $("microbar").innerHTML = counts.map((n) => '<i style="flex:' + n + '"></i>').join("");
+  renderMicrobar();
 }
 
 function renderPills() {
@@ -378,7 +437,34 @@ $("tabs").addEventListener("click", (e) => {
   $("dir").style.display = tab === "designers" ? "" : "none";
   document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
 });
-$("pills").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; renderPills(); renderGrid(); });
+$("pills").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; cat = b.dataset.c; renderMicrobar(); renderPills(); renderGrid(); });
+function showMixTip(b) {
+  const tip = $("mixTip"), wrap = $("microbarWrap");
+  const wr = wrap.getBoundingClientRect(), br = b.getBoundingClientRect();
+  tip.textContent = catLabel(b.dataset.c) + " · " + b.dataset.n + " (" + b.dataset.pct + "%)";
+  tip.classList.add("on");
+  const center = br.left - wr.left + br.width / 2;
+  const half = tip.offsetWidth / 2;
+  const clamped = Math.max(half + 4, Math.min(wr.width - half - 4, center));
+  tip.style.left = clamped + "px";
+}
+$("microbar").addEventListener("mouseover", (e) => { const b = e.target.closest("button.mseg"); if (!b) return; mixHover = b.dataset.c; updateMixReadout(); showMixTip(b); });
+$("microbar").addEventListener("focusin", (e) => { const b = e.target.closest("button.mseg"); if (!b) return; mixHover = b.dataset.c; updateMixReadout(); showMixTip(b); });
+$("microbar").addEventListener("mouseleave", () => { mixHover = null; $("mixTip").classList.remove("on"); updateMixReadout(); });
+$("microbar").addEventListener("focusout", () => { mixHover = null; $("mixTip").classList.remove("on"); updateMixReadout(); });
+$("microbar").addEventListener("click", (e) => {
+  const b = e.target.closest("button.mseg"); if (!b) return;
+  cat = cat === b.dataset.c ? "全部" : b.dataset.c;
+  if (tab !== "gallery") {
+    tab = "gallery";
+    $("gallery").style.display = "";
+    $("dir").style.display = "none";
+    document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
+  }
+  mixHover = null;
+  $("mixTip").classList.remove("on");
+  renderMicrobar(); renderPills(); renderGrid();
+});
 $("grid").addEventListener("click", (e) => {
   const bar = e.target.closest(".bars button");
   if (bar) { cur.set(bar.dataset.id, Number(bar.dataset.k)); renderGrid(); return; }
